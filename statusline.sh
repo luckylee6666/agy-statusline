@@ -13,6 +13,8 @@ SHOW_MODEL="${AGY_SL_SHOW_MODEL:-1}"
 SHOW_CTX="${AGY_SL_SHOW_CTX:-1}"
 SHOW_QUOTA="${AGY_SL_SHOW_QUOTA:-1}"
 SHOW_QUOTA_RESET="${AGY_SL_SHOW_QUOTA_RESET:-1}"
+SHOW_SPEED="${AGY_SL_SHOW_SPEED:-1}"
+SHOW_CACHE="${AGY_SL_SHOW_CACHE:-1}"
 SHOW_COST="${AGY_SL_SHOW_COST:-1}"
 SHOW_BADGES="${AGY_SL_SHOW_BADGES:-1}"
 SHOW_SESSION="${AGY_SL_SHOW_SESSION:-1}"
@@ -185,6 +187,18 @@ JQ_OUT="$(jq -r \
   (if $ctx_size > 0 and $ctx_pct_raw >= 0
    then fmt_tok(($ctx_size * $ctx_pct_raw / 100) | round)
    else "" end) as $ctx_used |
+  (if (.context_window.current_usage | type) == "object" then
+     ((.context_window.current_usage.input_tokens // 0) | if type == "number" then . else 0 end) as $ci |
+     ((.context_window.current_usage.cache_creation_input_tokens // 0) | if type == "number" then . else 0 end) as $cc |
+     ((.context_window.current_usage.cache_read_input_tokens // 0) | if type == "number" then . else 0 end) as $cr |
+     ($ci + $cc + $cr) as $tot |
+     if $tot > 0 then
+       {pct: (($cr * 100 / $tot) | round | if . < 0 then 0 elif . > 100 then 100 else . end), tot: ($tot | floor)}
+     else {pct: -1, tot: 0} end
+   else {pct: -1, tot: 0} end) as $cache |
+  ((.context_window.total_output_tokens // 0) | if type == "number" then floor else 0 end) as $total_out |
+  ((.context_window.output_tokens_per_second // .context_window.tokens_per_second // .tokens_per_second // -1)
+   | if type == "number" and . > 0 then round else -1 end) as $native_tps |
   (if (.vcs | type) == "object" and (.vcs | has("dirty")) then (.vcs.dirty | tostring) else "unknown" end) as $vcs_dirty |
   (if (.subagents | type) == "array"
    then ([.subagents[] | select(.status == "running")] | length)
@@ -192,6 +206,7 @@ JQ_OUT="$(jq -r \
   ((.conversation_id // .session_id // "") | clean | .[0:8]) as $sid |
   [
     (now | floor | tostring),
+    ((now * 1000) | floor | tostring),
     ((.terminal_width // 120) | floor | tostring),
     ($raw_dir | clean),
     $dir_name,
@@ -208,10 +223,15 @@ JQ_OUT="$(jq -r \
     ((.sandbox.enabled // false) | tostring),
     ((.vim.mode // "") | clean),
     $sid,
+    ((.transcript_path // "") | clean),
     ($ctx_pct | tostring),
     $ctx_used,
     $ctx_win,
     ((.exceeds_200k_tokens // false) | tostring),
+    ($total_out | tostring),
+    ($native_tps | tostring),
+    ($cache.pct | tostring),
+    ($cache.tot | tostring),
     ($q.g5 | tostring),
     ($q.g5r | tostring),
     ($q.gw | tostring),
@@ -238,9 +258,10 @@ if [ -z "$JQ_OUT" ]; then
 fi
 
 IFS="$US" read -r \
-  NOW COLS RAW_DIR DIR_NAME DIR_W VCS_TYPE VCS_BRANCH VCS_DIRTY \
+  NOW NOW_MS COLS RAW_DIR DIR_NAME DIR_W VCS_TYPE VCS_BRANCH VCS_DIRTY \
   MODEL ACTIVE_GROUP AGENT_NAME STATE CONFIRM CYCLE_MODE SANDBOX \
-  VIM_MODE CONV_SHORT CTX_PCT CTX_USED CTX_WIN EXCEEDS_200K \
+  VIM_MODE CONV_SHORT TRANSCRIPT_PATH CTX_PCT CTX_USED CTX_WIN EXCEEDS_200K \
+  TOTAL_OUT NATIVE_TPS CACHE_PCT CURR_IN_TOT \
   G5_PCT G5_RST GW_PCT GW_RST T5_PCT T5_RST TW_PCT TW_RST \
   OTHER_Q_PCT OTHER_Q_RST CREDITS_AMT \
   COST_STR SUB_RUN BG_TASKS ARTIFACTS PENDING _END <<< "$JQ_OUT"
@@ -248,6 +269,10 @@ IFS="$US" read -r \
 COLS="${COLS:-120}"
 DIR_W="${DIR_W:-0}"
 CTX_PCT="${CTX_PCT:--1}"
+TOTAL_OUT="${TOTAL_OUT:-0}"
+NATIVE_TPS="${NATIVE_TPS:--1}"
+CACHE_PCT="${CACHE_PCT:--1}"
+CURR_IN_TOT="${CURR_IN_TOT:-0}"
 G5_PCT="${G5_PCT:--1}"
 G5_RST="${G5_RST:-0}"
 GW_PCT="${GW_PCT:--1}"
@@ -647,6 +672,144 @@ if [ "$SHOW_COST" = "1" ] && [ -n "$COST_STR" ]; then
   COST_LEN="${#COST_STR}"
 fi
 
+# ─── Segment 4b: Token Output Speed (tok/s) & Cache Hit Rate (%) ─────────────
+TPS=-1
+if [ "$SHOW_SPEED" = "1" ]; then
+  if [ "$NATIVE_TPS" -gt 0 ]; then
+    TPS="$NATIVE_TPS"
+  elif [ -n "$CONV_SHORT" ]; then
+    SPD_KEY="${CONV_SHORT//[^a-zA-Z0-9._-]/_}"
+    SPD_FILE="${TMPDIR:-/tmp}/agy-sl-spd-${USER:-u}-${SPD_KEY}"
+    IS_GEN=0
+    case "$STATE" in
+      working|thinking) IS_GEN=1 ;;
+    esac
+
+    if [ ! -r "$SPD_FILE" ]; then
+      WORK_START_MS=0
+      [ "$IS_GEN" = "1" ] && WORK_START_MS="$NOW_MS"
+      printf '%s%s%s%s-1%sEND\n' "$TOTAL_OUT" "$US" "$WORK_START_MS" "$US" "$US" > "${SPD_FILE}.tmp.$$" 2>/dev/null \
+        && mv -f "${SPD_FILE}.tmp.$$" "$SPD_FILE" 2>/dev/null || true
+    else
+      IFS="$US" read -r PREV_OUT WORK_START_MS LAST_TPS _SEND < "$SPD_FILE" || true
+      PREV_OUT="${PREV_OUT:-0}"
+      WORK_START_MS="${WORK_START_MS:-0}"
+      LAST_TPS="${LAST_TPS:--1}"
+      SPD_DIRTY=0
+
+      if [ "$TOTAL_OUT" -gt "$PREV_OUT" ]; then
+        DELTA_OUT=$(( TOTAL_OUT - PREV_OUT ))
+        START_MS="$WORK_START_MS"
+
+        # Prefer transcript.jsonl latest PLANNER_RESPONSE.created_at (excludes tool execution time)
+        if [ -n "$TRANSCRIPT_PATH" ] && [ -r "$TRANSCRIPT_PATH" ]; then
+          TRANS_INFO="$(tail -n 6 "$TRANSCRIPT_PATH" 2>/dev/null | jq -rs '
+            [.[] | select(.type == "PLANNER_RESPONSE" and (.created_at | type) == "string")] | last // empty |
+            [
+              ((.created_at | (if contains(".") then (split(".")[0] + "Z") else . end) | fromdateiso8601? // 0) * 1000 | floor),
+              ((.output_tokens // 0) | floor)
+            ] | map(tostring) | join("\u001f")
+          ' 2>/dev/null)" || TRANS_INFO=""
+          if [ -n "$TRANS_INFO" ]; then
+            IFS="$US" read -r T_START_MS T_OUT <<< "$TRANS_INFO"
+            T_START_MS="${T_START_MS:-0}"
+            T_OUT="${T_OUT:-0}"
+            if [ "$T_START_MS" -gt 0 ] && [ $(( NOW_MS - T_START_MS )) -ge 0 ] && [ $(( NOW_MS - T_START_MS )) -le 600000 ]; then
+              [ "$T_OUT" -gt 0 ] && DELTA_OUT="$T_OUT"
+              if [ "$WORK_START_MS" -gt 0 ] && [ $(( WORK_START_MS - T_START_MS )) -ge -1500 ] && [ $(( WORK_START_MS - T_START_MS )) -le 1500 ]; then
+                START_MS="$WORK_START_MS"
+              else
+                START_MS="$T_START_MS"
+              fi
+            fi
+          fi
+        fi
+
+        if [ "$START_MS" -gt 0 ]; then
+          ELAPSED_MS=$(( NOW_MS - START_MS ))
+          if [ "$ELAPSED_MS" -ge 100 ] && [ "$ELAPSED_MS" -le 600000 ]; then
+            [ "$ELAPSED_MS" -lt 500 ] && ELAPSED_MS=500
+            CALC_TPS=$(( (DELTA_OUT * 1000 + ELAPSED_MS / 2) / ELAPSED_MS ))
+            [ "$CALC_TPS" -ge 1 ] && LAST_TPS="$CALC_TPS"
+          fi
+        fi
+
+        PREV_OUT="$TOTAL_OUT"
+        if [ "$IS_GEN" = "1" ]; then
+          WORK_START_MS="$NOW_MS"
+        else
+          WORK_START_MS=0
+        fi
+        SPD_DIRTY=1
+      elif [ "$TOTAL_OUT" -lt "$PREV_OUT" ]; then
+        PREV_OUT="$TOTAL_OUT"
+        LAST_TPS=-1
+        WORK_START_MS=0
+        [ "$IS_GEN" = "1" ] && WORK_START_MS="$NOW_MS"
+        SPD_DIRTY=1
+      else
+        if [ "$IS_GEN" = "1" ] && [ "$WORK_START_MS" -eq 0 ]; then
+          WORK_START_MS="$NOW_MS"
+          SPD_DIRTY=1
+        elif [ "$IS_GEN" = "0" ] && [ "$WORK_START_MS" -ne 0 ]; then
+          WORK_START_MS=0
+          SPD_DIRTY=1
+        fi
+      fi
+
+      if [ "$SPD_DIRTY" = "1" ]; then
+        printf '%s%s%s%s%s%sEND\n' "$PREV_OUT" "$US" "$WORK_START_MS" "$US" "$LAST_TPS" "$US" > "${SPD_FILE}.tmp.$$" 2>/dev/null \
+          && mv -f "${SPD_FILE}.tmp.$$" "$SPD_FILE" 2>/dev/null || true
+      fi
+      TPS="$LAST_TPS"
+    fi
+  fi
+fi
+
+SPD_FULL="" SPD_FULL_L=0 SPD_SHORT="" SPD_SHORT_L=0
+if [ "$SHOW_SPEED" = "1" ] && [ "$TPS" -gt 0 ]; then
+  SPD_FULL="${C_WHITE}${TPS}${C_GRAY} tok/s${R}"
+  SPD_FULL_L=$(( ${#TPS} + 6 ))
+  SPD_SHORT="${C_WHITE}${TPS}${C_GRAY}t/s${R}"
+  SPD_SHORT_L=$(( ${#TPS} + 3 ))
+fi
+
+CACHE_FULL="" CACHE_FULL_L=0 CACHE_SHORT="" CACHE_SHORT_L=0
+if [ "$SHOW_CACHE" = "1" ] && [ "$CACHE_PCT" -ge 0 ]; then
+  if [ "$CACHE_PCT" -ge 80 ]; then
+    CACHE_COLOR="$C_GREEN"
+  elif [ "$CACHE_PCT" -ge 50 ]; then
+    CACHE_COLOR="$C_YELLOW"
+  elif [ "$CURR_IN_TOT" -ge 10000 ]; then
+    CACHE_COLOR="$C_BRED"
+  else
+    CACHE_COLOR="$C_GRAY"
+  fi
+  CACHE_FULL="${C_GRAY}cache ${CACHE_COLOR}${CACHE_PCT}%${R}"
+  CACHE_FULL_L=$(( 6 + ${#CACHE_PCT} + 1 ))
+  CACHE_SHORT="${C_GRAY}c ${CACHE_COLOR}${CACHE_PCT}%${R}"
+  CACHE_SHORT_L=$(( 2 + ${#CACHE_PCT} + 1 ))
+fi
+
+PERF_FULL="" PERF_FULL_L=0 PERF_SHORT="" PERF_SHORT_L=0
+if [ -n "$SPD_FULL" ] && [ -n "$CACHE_FULL" ]; then
+  PERF_FULL="${SPD_FULL}${DOT}${CACHE_FULL}"
+  PERF_FULL_L=$(( SPD_FULL_L + 3 + CACHE_FULL_L ))
+  PERF_SHORT="${SPD_SHORT}${DOT}${CACHE_SHORT}"
+  PERF_SHORT_L=$(( SPD_SHORT_L + 3 + CACHE_SHORT_L ))
+elif [ -n "$SPD_FULL" ]; then
+  PERF_FULL="$SPD_FULL"; PERF_FULL_L="$SPD_FULL_L"
+  PERF_SHORT="$SPD_SHORT"; PERF_SHORT_L="$SPD_SHORT_L"
+elif [ -n "$CACHE_FULL" ]; then
+  PERF_FULL="$CACHE_FULL"; PERF_FULL_L="$CACHE_FULL_L"
+  PERF_SHORT="$CACHE_SHORT"; PERF_SHORT_L="$CACHE_SHORT_L"
+fi
+
+HAS_LINE2=0
+if [ "$HAS_QUOTA" = "1" ] || [ -n "$PERF_FULL" ]; then
+  HAS_LINE2=1
+fi
+
 Q_ACTIVE_CMP="" Q_ACTIVE_CMP_L=0
 Q_BOTH_CMP="" Q_BOTH_CMP_L=0
 if [ "$LAYOUT" = "1line" ]; then
@@ -781,7 +944,9 @@ fi
 
 # ─── Render: 1-line mode (optional) vs 2-line mode (default) ─────────────────
 if [ "$LAYOUT" = "1line" ]; then
-  if try_join "" 0 "$L1_HEAD" "$L1_HEAD_L" "$L1_MOD" "$L1_MOD_L" "$CTX_FULL" "$CTX_FULL_LEN" "$Q_BOTH_CMP" "$Q_BOTH_CMP_L" "$COST_TXT" "$COST_LEN" "$BADGE_FULL" "$BADGE_FULL_LEN" "$SID_TXT" "$SID_LEN"; then
+  if try_join "" 0 "$L1_HEAD" "$L1_HEAD_L" "$L1_MOD" "$L1_MOD_L" "$CTX_FULL" "$CTX_FULL_LEN" "$Q_BOTH_CMP" "$Q_BOTH_CMP_L" "$PERF_SHORT" "$PERF_SHORT_L" "$COST_TXT" "$COST_LEN" "$BADGE_FULL" "$BADGE_FULL_LEN" "$SID_TXT" "$SID_LEN"; then
+    printf '%s\n' "$OUT"
+  elif try_join "" 0 "$L1_HEAD" "$L1_HEAD_L" "$L1_MOD" "$L1_MOD_L" "$CTX_FULL" "$CTX_FULL_LEN" "$Q_BOTH_CMP" "$Q_BOTH_CMP_L" "$COST_TXT" "$COST_LEN" "$BADGE_FULL" "$BADGE_FULL_LEN" "$SID_TXT" "$SID_LEN"; then
     printf '%s\n' "$OUT"
   elif try_join "" 0 "$L1_HEAD" "$L1_HEAD_L" "$L1_MOD" "$L1_MOD_L" "$CTX_COMPACT" "$CTX_COMPACT_LEN" "$Q_BOTH_CMP" "$Q_BOTH_CMP_L" "$BADGE_SHORT" "$BADGE_SHORT_LEN" "$SID_TXT" "$SID_LEN"; then
     printf '%s\n' "$OUT"
@@ -802,7 +967,7 @@ fi
 
 # ─── 2-line Mode: Line 1 (Workspace · Model · Context · [Cost if no Line 2] · Badges · Session) ─
 L1_COST="" L1_COST_L=0
-if [ "$HAS_QUOTA" = "0" ] && [ -n "$COST_TXT" ]; then
+if [ "$HAS_LINE2" = "0" ] && [ -n "$COST_TXT" ]; then
   L1_COST="$COST_TXT"; L1_COST_L="$COST_LEN"
 fi
 
@@ -825,9 +990,11 @@ else
   printf '%s\n' "$OUT"
 fi
 
-# ─── 2-line Mode: Line 2 (Split Quotas: Gemini & Claude/GPT · Credits · Cost) ─
-if [ "$HAS_QUOTA" = "1" ]; then
-  if try_join "  " 2 "$GEM_FULL" "$GEM_FULL_L" "$TP_FULL" "$TP_FULL_L" "$OTH_TXT" "$OTH_L" "$CRED_TXT" "$CRED_L" "$COST_TXT" "$COST_LEN"; then
+# ─── 2-line Mode: Line 2 (Split Quotas · Speed & Cache · Credits · Cost) ───────
+if [ "$HAS_LINE2" = "1" ]; then
+  if try_join "  " 2 "$GEM_FULL" "$GEM_FULL_L" "$TP_FULL" "$TP_FULL_L" "$PERF_FULL" "$PERF_FULL_L" "$OTH_TXT" "$OTH_L" "$CRED_TXT" "$CRED_L" "$COST_TXT" "$COST_LEN"; then
+    printf '%s\n' "$OUT"
+  elif try_join "  " 2 "$GEM_FULL" "$GEM_FULL_L" "$TP_FULL" "$TP_FULL_L" "$PERF_SHORT" "$PERF_SHORT_L" "$OTH_TXT" "$OTH_L" "$CRED_TXT" "$CRED_L" "$COST_TXT" "$COST_LEN"; then
     printf '%s\n' "$OUT"
   else
     fmt_qgroup "Gemini" "$G5_PCT" "$G5_RST" "$GW_PCT" "$GW_RST" "$GEM_ACTIVE" "medium"
@@ -835,20 +1002,26 @@ if [ "$HAS_QUOTA" = "1" ]; then
     fmt_qgroup "Claude/GPT" "$T5_PCT" "$T5_RST" "$TW_PCT" "$TW_RST" "$TP_ACTIVE" "medium"
     TP_MED="$QGRP_TXT"; TP_MED_L="$QGRP_LEN"
 
-    if try_join "  " 2 "$GEM_MED" "$GEM_MED_L" "$TP_MED" "$TP_MED_L" "$OTH_TXT" "$OTH_L" "$CRED_TXT" "$CRED_L" "$COST_TXT" "$COST_LEN"; then
+    if try_join "  " 2 "$GEM_MED" "$GEM_MED_L" "$TP_MED" "$TP_MED_L" "$PERF_FULL" "$PERF_FULL_L" "$OTH_TXT" "$OTH_L" "$CRED_TXT" "$CRED_L" "$COST_TXT" "$COST_LEN"; then
+      printf '%s\n' "$OUT"
+    elif try_join "  " 2 "$GEM_MED" "$GEM_MED_L" "$TP_MED" "$TP_MED_L" "$PERF_SHORT" "$PERF_SHORT_L" "$COST_TXT" "$COST_LEN"; then
       printf '%s\n' "$OUT"
     elif try_join "  " 2 "$GEM_MED" "$GEM_MED_L" "$TP_MED" "$TP_MED_L" "$COST_TXT" "$COST_LEN"; then
       printf '%s\n' "$OUT"
     else
       build_quota_compact
-      if try_join "  " 2 "$GEM_CMP" "$GEM_CMP_L" "$TP_CMP" "$TP_CMP_L" "$COST_TXT" "$COST_LEN"; then
+      if try_join "  " 2 "$GEM_CMP" "$GEM_CMP_L" "$TP_CMP" "$TP_CMP_L" "$PERF_SHORT" "$PERF_SHORT_L" "$COST_TXT" "$COST_LEN"; then
+        printf '%s\n' "$OUT"
+      elif try_join "  " 2 "$GEM_CMP" "$GEM_CMP_L" "$TP_CMP" "$TP_CMP_L" "$COST_TXT" "$COST_LEN"; then
         printf '%s\n' "$OUT"
       elif try_join "  " 2 "$GEM_CMP" "$GEM_CMP_L" "$TP_CMP" "$TP_CMP_L"; then
+        printf '%s\n' "$OUT"
+      elif try_join "  " 2 "$Q_ACTIVE_CMP" "$Q_ACTIVE_CMP_L" "$PERF_SHORT" "$PERF_SHORT_L"; then
         printf '%s\n' "$OUT"
       elif try_join "  " 2 "$Q_ACTIVE_CMP" "$Q_ACTIVE_CMP_L" "$COST_TXT" "$COST_LEN"; then
         printf '%s\n' "$OUT"
       else
-        try_join "  " 2 "$Q_ACTIVE_CMP" "$Q_ACTIVE_CMP_L" "$OTH_TXT" "$OTH_L" "$CRED_TXT" "$CRED_L" "$COST_TXT" "$COST_LEN" || true
+        try_join "  " 2 "$Q_ACTIVE_CMP" "$Q_ACTIVE_CMP_L" "$PERF_SHORT" "$PERF_SHORT_L" "$OTH_TXT" "$OTH_L" "$CRED_TXT" "$CRED_L" "$COST_TXT" "$COST_LEN" || true
         [ -n "$OUT" ] && printf '%s\n' "$OUT"
       fi
     fi

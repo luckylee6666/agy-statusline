@@ -72,7 +72,12 @@ run_case "1. Gemini active (wide 120c)" 120 2 '{
   "conversation_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
   "model": {"id": "Gemini 4 Neon (XHigh)", "display_name": "Gemini 4 Neon (XHigh)", "effort": "xhigh"},
   "workspace": {"current_dir": "/workspace/agy-statusline"},
-  "context_window": {"used_percentage": 11.2, "context_window_size": 1048576},
+  "context_window": {
+    "used_percentage": 11.2,
+    "context_window_size": 1048576,
+    "output_tokens_per_second": 82,
+    "current_usage": {"input_tokens": 2833, "output_tokens": 1074, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 244662}
+  },
   "quota": {
     "gemini-5h": {"remaining_fraction": 0.844, "reset_in_seconds": 7554},
     "gemini-weekly": {"remaining_fraction": 0.961, "reset_in_seconds": 594354},
@@ -295,6 +300,73 @@ else
   FAIL=$((FAIL + 1))
   printf '\033[91mFAIL\033[0m %-34s \033[91m(unexpected countdown: %s)\033[0m\n' "15b. Countdown precision check" "$CASE15_OUT"
 fi
+
+# 16. Speed tracker (transcript.jsonl + state machine) & Cache hit rate assertions
+TMP_TRANS="$(mktemp "${TMPDIR:-/tmp}/agy-sl-trans.XXXXXX")"
+SPD_TEST_SID="spd12345"
+SPD_TEST_FILE="${TMPDIR:-/tmp}/agy-sl-spd-${USER:-u}-${SPD_TEST_SID}"
+trap 'rm -rf "$TMP_REPO" "$TMP_TRANS" "$SPD_TEST_FILE"' EXIT
+
+T10_AGO="$(python3 -c 'import datetime; print((datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=10)).strftime("%Y-%m-%dT%H:%M:%SZ"))')"
+printf '{"type":"PLANNER_RESPONSE","created_at":"%s","output_tokens":820,"status":"DONE"}\n' "$T10_AGO" > "$TMP_TRANS"
+# Seed baseline state file (PREV_OUT=100, WORK_START_MS=0, LAST_TPS=-1)
+US=$'\x1f'
+printf '100%s0%s-1%sEND\n' "$US" "$US" "$US" > "$SPD_TEST_FILE"
+
+CASE16_PAYLOAD="{
+  \"cwd\": \"/workspace/agy-statusline\",
+  \"conversation_id\": \"${SPD_TEST_SID}-0000-0000-0000-000000000000\",
+  \"transcript_path\": \"${TMP_TRANS}\",
+  \"model\": {\"display_name\": \"Gemini 4 Neon (XHigh)\"},
+  \"context_window\": {
+    \"used_percentage\": 24.0,
+    \"context_window_size\": 1048576,
+    \"total_output_tokens\": 920,
+    \"current_usage\": {\"input_tokens\": 2833, \"output_tokens\": 820, \"cache_creation_input_tokens\": 0, \"cache_read_input_tokens\": 244662}
+  },
+  \"quota\": {
+    \"gemini-5h\": {\"remaining_fraction\": 0.80, \"reset_in_seconds\": 5940},
+    \"gemini-weekly\": {\"remaining_fraction\": 0.95, \"reset_in_seconds\": 594000}
+  },
+  \"agent_state\": \"idle\",
+  \"terminal_width\": 120
+}"
+run_case "16a. Speed (transcript) + cache 99%" 120 2 "$CASE16_PAYLOAD"
+CASE16_OUT="$(printf '%s' "$CASE16_PAYLOAD" | NO_COLOR=1 "$SL")"
+if printf '%s' "$CASE16_OUT" | grep -qE '[789][0-9] tok/s' && printf '%s' "$CASE16_OUT" | grep -q 'cache 99%'; then
+  PASS=$((PASS + 1))
+  printf '\033[32mPASS\033[0m %-34s \033[90m[transcript tok/s + cache 99%%]\033[0m\n' "16b. Speed & cache math check"
+else
+  FAIL=$((FAIL + 1))
+  printf '\033[91mFAIL\033[0m %-34s \033[91m(unexpected: %s)\033[0m\n' "16b. Speed & cache math check" "$CASE16_OUT"
+fi
+
+# 17. State-machine speed fallback (no transcript) + cache bust alert (<50% on >=10k)
+NOW_MS_TEST="$(python3 -c 'import time; print(int(time.time()*1000) - 5000)')"
+printf '500%s%s%s-1%sEND\n' "$US" "$NOW_MS_TEST" "$US" "$US" > "$SPD_TEST_FILE"
+CASE17_PAYLOAD="{
+  \"cwd\": \"/workspace/agy-statusline\",
+  \"conversation_id\": \"${SPD_TEST_SID}-0000-0000-0000-000000000000\",
+  \"model\": {\"display_name\": \"Claude Opus 4.6\"},
+  \"context_window\": {
+    \"used_percentage\": 50.0,
+    \"context_window_size\": 200000,
+    \"total_output_tokens\": 800,
+    \"current_usage\": {\"input_tokens\": 45000, \"output_tokens\": 300, \"cache_creation_input_tokens\": 0, \"cache_read_input_tokens\": 5000}
+  },
+  \"agent_state\": \"idle\",
+  \"terminal_width\": 120
+}"
+run_case "17a. Speed (state) + low cache 10%" 120 2 "$CASE17_PAYLOAD"
+CASE17_OUT="$(printf '%s' "$CASE17_PAYLOAD" | NO_COLOR=1 "$SL")"
+if printf '%s' "$CASE17_OUT" | grep -qE '(5[89]|6[012]) tok/s' && printf '%s' "$CASE17_OUT" | grep -q 'cache 10%'; then
+  PASS=$((PASS + 1))
+  printf '\033[32mPASS\033[0m %-34s \033[90m[state ~60 tok/s + cache 10%%]\033[0m\n' "17b. Fallback speed & low cache"
+else
+  FAIL=$((FAIL + 1))
+  printf '\033[91mFAIL\033[0m %-34s \033[91m(unexpected: %s)\033[0m\n' "17b. Fallback speed & low cache" "$CASE17_OUT"
+fi
+rm -f "$SPD_TEST_FILE" "$TMP_TRANS"
 
 echo "─── Latency Benchmark (10 warm runs) ───────────────────────────────────────"
 BENCH_PAYLOAD='{
