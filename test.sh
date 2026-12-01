@@ -1,0 +1,298 @@
+#!/usr/bin/env bash
+# Preview and test suite for agy-statusline across states, quota groups, layouts, and widths.
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+SL="${SCRIPT_DIR}/statusline.sh"
+chmod +x "$SL"
+
+PASS=0
+FAIL=0
+
+# Measure max visible display width across lines (strip ANSI CSI sequences; CJK/fullwidth = 2 cols)
+measure_output() {
+  python3 -c '
+import re, sys, unicodedata
+lines = sys.stdin.read().splitlines()
+widths = []
+for ln in lines:
+    s = re.sub(r"\x1b\[[0-9;]*m", "", ln)
+    w = sum(2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1 for ch in s)
+    widths.append(w)
+print(len(lines), max(widths) if widths else 0)
+'
+}
+
+run_case() {
+  local name="$1" cols="$2" expected_lines="$3" payload="$4" extra_env="${5:-}"
+  local out rc lines maxw
+
+  set +e
+  if [ -n "$extra_env" ]; then
+    out="$(printf '%s' "$payload" | env "$extra_env" "$SL")"
+  else
+    out="$(printf '%s' "$payload" | "$SL")"
+  fi
+  rc=$?
+  set -e
+
+  read -r lines maxw <<< "$(printf '%s\n' "$out" | measure_output)"
+
+  local ok=1
+  local note=""
+  if [ "$rc" -ne 0 ]; then
+    ok=0; note="exit=$rc"
+  elif [ "$lines" -ne "$expected_lines" ]; then
+    ok=0; note="lines=${lines} != expected=${expected_lines}"
+  elif [ "$cols" -gt 0 ] && [ "$maxw" -gt "$cols" ]; then
+    ok=0; note="maxw=${maxw} > cols=${cols}"
+  fi
+
+  if [ "$extra_env" = "NO_COLOR=1" ] && printf '%s' "$out" | grep -q $'\033'; then
+    ok=0; note="ANSI escape found under NO_COLOR=1"
+  fi
+
+  if [ "$ok" -eq 1 ]; then
+    PASS=$((PASS + 1))
+    printf '\033[32mPASS\033[0m %-34s \033[90m[%2dL %3dw/%3dc]\033[0m\n' "$name" "$lines" "$maxw" "$cols"
+  else
+    FAIL=$((FAIL + 1))
+    printf '\033[91mFAIL\033[0m %-34s \033[91m(%s)\033[0m\n' "$name" "$note"
+  fi
+  while IFS= read -r ln; do
+    printf '     %s\n' "$ln"
+  done <<< "$out"
+}
+
+echo "─── Preview & Assertions ───────────────────────────────────────────────────"
+
+run_case "1. Gemini active (wide 120c)" 120 2 '{
+  "cwd": "/workspace/agy-statusline",
+  "conversation_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+  "model": {"id": "Gemini 4 Neon (XHigh)", "display_name": "Gemini 4 Neon (XHigh)", "effort": "xhigh"},
+  "workspace": {"current_dir": "/workspace/agy-statusline"},
+  "context_window": {"used_percentage": 11.2, "context_window_size": 1048576},
+  "quota": {
+    "gemini-5h": {"remaining_fraction": 0.844, "reset_in_seconds": 7554},
+    "gemini-weekly": {"remaining_fraction": 0.961, "reset_in_seconds": 594354},
+    "3p-5h": {"remaining_fraction": 1.0, "reset_in_seconds": 0},
+    "3p-weekly": {"remaining_fraction": 0.795, "reset_in_seconds": 357004}
+  },
+  "agent_state": "idle",
+  "cycle_mode": "auto",
+  "vcs": {"type": "git", "branch": "main", "dirty": true},
+  "terminal_width": 120
+}'
+
+run_case "2. Claude active + low 5h" 120 2 '{
+  "cwd": "/workspace/agy-statusline",
+  "conversation_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+  "model": {"display_name": "Claude Opus 4.6 (High)", "effort": "high"},
+  "context_window": {"used_percentage": 68.4, "context_window_size": 200000},
+  "quota": {
+    "gemini-5h": {"remaining_fraction": 0.92, "reset_in_seconds": 14400},
+    "gemini-weekly": {"remaining_fraction": 0.88, "reset_in_seconds": 432000},
+    "3p-5h": {"remaining_fraction": 0.14, "reset_in_seconds": 2700},
+    "3p-weekly": {"remaining_fraction": 0.32, "reset_in_seconds": 259200}
+  },
+  "agent_state": "working",
+  "vcs": {"type": "git", "branch": "feature/statusline", "dirty": false},
+  "cycle_mode": "plan",
+  "sandbox": {"enabled": true},
+  "vim": {"mode": "NORMAL"},
+  "subagents": [
+    {"name": "explore", "status": "running"},
+    {"name": "verify", "status": "running"},
+    {"name": "done-one", "status": "completed"}
+  ],
+  "task_count": 1,
+  "artifact_count": 2,
+  "terminal_width": 120
+}'
+
+run_case "3. Confirm + 200k+ + credits/cost" 120 2 '{
+  "cwd": "/workspace/agy-statusline",
+  "conversation_id": "9f8e7d6c-1111-2222-3333-444455556666",
+  "model": {"display_name": "Orchestrator (Carbon)"},
+  "context_window": {"used_percentage": 62.0, "context_window_size": 1048576},
+  "exceeds_200k_tokens": true,
+  "quota": {
+    "gemini-5h": {"remaining_fraction": 0.55, "reset_in_seconds": 5400},
+    "gemini-weekly": {"remaining_fraction": 0.85, "reset_in_seconds": 400000},
+    "3p-5h": {"remaining_fraction": 0.70, "reset_in_seconds": 10800},
+    "3p-weekly": {"remaining_fraction": 0.60, "reset_in_seconds": 200000},
+    "ai-credits": {"remaining_amount": 42}
+  },
+  "cost": {"total_usd": 0.42, "estimated": false},
+  "agent_state": "tool_use",
+  "tool_confirmation_pending": true,
+  "vcs": {"type": "git", "branch": "main", "dirty": true},
+  "vim": {"mode": "INSERT"},
+  "terminal_width": 120
+}'
+
+run_case "4. Error + 92% ctx + cost only" 120 1 "{
+  \"cwd\": \"${HOME}\",
+  \"conversation_id\": \"deadbeef-0000-0000-0000-000000000000\",
+  \"model\": {\"display_name\": \"Gemini 4 Argon (Medium)\"},
+  \"agent\": {\"name\": \"research\"},
+  \"context_window\": {\"used_percentage\": 92.4, \"context_window_size\": 200000},
+  \"agent_state\": \"error\",
+  \"cycle_mode\": \"accept-edits\",
+  \"pending_input_count\": 2,
+  \"cost\": {\"total_usd\": 12.34, \"estimated\": true},
+  \"terminal_width\": 120
+}"
+
+run_case "5. CJK dir + long branch (110c)" 110 2 '{
+  "cwd": "/workspace/项目/ai助手",
+  "conversation_id": "12345678-abcd-ef01-2345-6789abcdef01",
+  "model": {"display_name": "Gemini 4 Neon (XHigh)"},
+  "context_window": {"used_percentage": 15.0, "context_window_size": 1048576},
+  "vcs": {"type": "git", "branch": "feature/very-long-branch-name-that-should-truncate", "dirty": true},
+  "quota": {
+    "gemini-5h": {"remaining_fraction": 0.90, "reset_in_seconds": 9000},
+    "gemini-weekly": {"remaining_fraction": 0.98, "reset_in_seconds": 500000}
+  },
+  "terminal_width": 110
+}'
+
+run_case "6. Medium terminal (72c)" 72 2 '{
+  "cwd": "/workspace/agy-statusline",
+  "conversation_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+  "model": {"display_name": "Gemini 4 Neon (XHigh)"},
+  "context_window": {"used_percentage": 42.0, "context_window_size": 1048576},
+  "quota": {
+    "gemini-5h": {"remaining_fraction": 0.84, "reset_in_seconds": 7200},
+    "gemini-weekly": {"remaining_fraction": 0.96, "reset_in_seconds": 594000},
+    "3p-5h": {"remaining_fraction": 1.0, "reset_in_seconds": 0},
+    "3p-weekly": {"remaining_fraction": 0.79, "reset_in_seconds": 357000}
+  },
+  "vcs": {"type": "git", "branch": "main", "dirty": true},
+  "cycle_mode": "plan",
+  "terminal_width": 72
+}'
+
+run_case "7. Narrow terminal (52c)" 52 2 '{
+  "cwd": "/workspace/agy-statusline",
+  "conversation_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+  "model": {"display_name": "Gemini 4 Neon (XHigh)"},
+  "context_window": {"used_percentage": 42.0, "context_window_size": 1048576},
+  "quota": {
+    "gemini-5h": {"remaining_fraction": 0.84, "reset_in_seconds": 7200},
+    "gemini-weekly": {"remaining_fraction": 0.96, "reset_in_seconds": 594000},
+    "3p-5h": {"remaining_fraction": 1.0, "reset_in_seconds": 0},
+    "3p-weekly": {"remaining_fraction": 0.79, "reset_in_seconds": 357000}
+  },
+  "vcs": {"type": "git", "branch": "main", "dirty": true},
+  "terminal_width": 52
+}'
+
+run_case "8. Ultra-narrow terminal (38c)" 38 2 '{
+  "cwd": "/workspace/agy-statusline",
+  "conversation_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+  "model": {"display_name": "Gemini 4 Neon (XHigh)"},
+  "context_window": {"used_percentage": 42.0, "context_window_size": 1048576},
+  "quota": {
+    "gemini-5h": {"remaining_fraction": 0.84, "reset_in_seconds": 7200},
+    "gemini-weekly": {"remaining_fraction": 0.96, "reset_in_seconds": 594000},
+    "3p-5h": {"remaining_fraction": 1.0, "reset_in_seconds": 0},
+    "3p-weekly": {"remaining_fraction": 0.79, "reset_in_seconds": 357000}
+  },
+  "terminal_width": 38
+}'
+
+run_case "9. Optional 1-line mode (140c)" 140 1 '{
+  "cwd": "/workspace/agy-statusline",
+  "conversation_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+  "model": {"display_name": "Gemini 4 Neon (XHigh)"},
+  "context_window": {"used_percentage": 11.2, "context_window_size": 1048576},
+  "quota": {
+    "gemini-5h": {"remaining_fraction": 0.844, "reset_in_seconds": 7554},
+    "gemini-weekly": {"remaining_fraction": 0.961, "reset_in_seconds": 594354},
+    "3p-5h": {"remaining_fraction": 1.0, "reset_in_seconds": 0},
+    "3p-weekly": {"remaining_fraction": 0.795, "reset_in_seconds": 357004}
+  },
+  "cycle_mode": "auto",
+  "vcs": {"type": "git", "branch": "main", "dirty": true},
+  "terminal_width": 140
+}' "AGY_SL_LAYOUT=1line"
+
+run_case "10. Cold start / empty JSON" 120 1 '{}'
+
+run_case "11. Null model / pre-response" 120 1 '{
+  "cwd": "/workspace/agy-statusline",
+  "model": null,
+  "context_window": {"context_window_size": 0, "current_usage": null},
+  "agent_state": "initializing",
+  "terminal_width": 120
+}'
+
+run_case "12. NO_COLOR=1" 120 2 '{
+  "cwd": "/workspace/agy-statusline",
+  "conversation_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+  "model": {"display_name": "Gemini 4 Neon (XHigh)"},
+  "context_window": {"used_percentage": 35.0, "context_window_size": 1048576},
+  "quota": {
+    "gemini-5h": {"remaining_fraction": 0.84, "reset_in_seconds": 7200},
+    "gemini-weekly": {"remaining_fraction": 0.96, "reset_in_seconds": 594000}
+  },
+  "vcs": {"type": "git", "branch": "main", "dirty": false},
+  "terminal_width": 120
+}' "NO_COLOR=1"
+
+# 13. Real Git fallback test (when agy JSON only provides vcs.type)
+TMP_REPO="$(mktemp -d "${TMPDIR:-/tmp}/agy-sl-test-repo.XXXXXX")"
+trap 'rm -rf "$TMP_REPO"' EXIT
+(
+  cd "$TMP_REPO"
+  git init -q -b dev-test
+  git config user.email "test@example.com"
+  git config user.name "Test"
+  echo "hello" > a.txt
+  git add a.txt
+  git commit -q -m "init"
+)
+run_case "13a. Git fallback (clean)" 120 1 "{\"cwd\":\"${TMP_REPO}\",\"vcs\":{\"type\":\"git\"},\"model\":{\"display_name\":\"Gemini 4 Neon\"},\"context_window\":{\"used_percentage\":10},\"terminal_width\":120}"
+echo "dirty" >> "${TMP_REPO}/a.txt"
+run_case "13b. Git fallback (dirty)" 120 1 "{\"cwd\":\"${TMP_REPO}\",\"vcs\":{\"type\":\"git\"},\"model\":{\"display_name\":\"Gemini 4 Neon\"},\"context_window\":{\"used_percentage\":10},\"terminal_width\":120}" "AGY_SL_GIT_CACHE_TTL=-1"
+CACHE_CLEAN_KEY="${TMP_REPO//[^a-zA-Z0-9._-]/_}"
+rm -f "${TMPDIR:-/tmp}/agy-sl-git-${USER:-u}-${CACHE_CLEAN_KEY}"
+
+# 14. Empty stdin test
+run_case "14. Empty stdin" 120 1 ''
+
+echo "─── Latency Benchmark (10 warm runs) ───────────────────────────────────────"
+BENCH_PAYLOAD='{
+  "cwd": "/workspace/agy-statusline",
+  "conversation_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+  "model": {"display_name": "Gemini 4 Neon (XHigh)"},
+  "context_window": {"used_percentage": 24.3, "context_window_size": 1048576},
+  "quota": {
+    "gemini-5h": {"remaining_fraction": 0.844, "reset_in_seconds": 7554},
+    "gemini-weekly": {"remaining_fraction": 0.961, "reset_in_seconds": 594354},
+    "3p-5h": {"remaining_fraction": 1.0, "reset_in_seconds": 0},
+    "3p-weekly": {"remaining_fraction": 0.795, "reset_in_seconds": 357004}
+  },
+  "agent_state": "idle",
+  "cycle_mode": "auto",
+  "vcs": {"type": "git", "branch": "main", "dirty": true},
+  "terminal_width": 130
+}'
+python3 - "$SL" "$BENCH_PAYLOAD" <<'PY'
+import subprocess, sys, time
+sl, payload = sys.argv[1], sys.argv[2].encode()
+subprocess.run([sl], input=payload, stdout=subprocess.DEVNULL, check=True)
+times = []
+for _ in range(10):
+    t0 = time.perf_counter()
+    subprocess.run([sl], input=payload, stdout=subprocess.DEVNULL, check=True)
+    times.append((time.perf_counter() - t0) * 1000)
+avg = sum(times) / len(times)
+print(f"avg={avg:.1f}ms  min={min(times):.1f}ms  max={max(times):.1f}ms")
+PY
+
+echo "─── Summary ────────────────────────────────────────────────────────────────"
+echo "Passed: ${PASS}, Failed: ${FAIL}"
+[ "$FAIL" -eq 0 ]

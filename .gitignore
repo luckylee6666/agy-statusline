@@ -1,0 +1,7 @@
+.memory
+.DS_Store
+*.tmp
+*.swp
+*.swo
+.env
+.env.*
