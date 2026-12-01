@@ -25,7 +25,7 @@ MAX_BRANCH_LEN="${AGY_SL_MAX_BRANCH_LEN:-22}"
 if [ -n "${NO_COLOR:-}" ]; then
   R="" B=""
   C_RED="" C_GREEN="" C_YELLOW="" C_BLUE="" C_MAGENTA="" C_CYAN="" C_WHITE=""
-  C_GRAY="" C_BRED=""
+  C_GRAY="" C_BRED="" C_BBLUE=""
 else
   R=$'\033[0m'
   B=$'\033[1m'
@@ -38,6 +38,7 @@ else
   C_WHITE=$'\033[37m'
   C_GRAY=$'\033[90m'
   C_BRED=$'\033[91m'
+  C_BBLUE=$'\033[94m'
 fi
 
 # ─── Fallback if jq is unavailable ───────────────────────────────────────────
@@ -126,12 +127,21 @@ JQ_OUT="$(jq -r \
   def is_wk($k): ($k | contains("week") or contains("7d"));
   def is_gem($k): ($k | startswith("gemini"));
   def is_3p($k): ($k | startswith("3p") or startswith("claude") or startswith("gpt") or startswith("third") or startswith("anthropic") or startswith("openai"));
+  def calc_rst($obj):
+    (if ($obj.reset_time | type) == "string" and $obj.reset_time != "" and ($obj.reset_time | startswith("1970-01-01") | not) then
+       ($obj.reset_time | (if contains(".") then (split(".")[0] + "Z") else . end) | fromdateiso8601? // null)
+     else null end) as $ts |
+    if $ts != null then
+      (($ts - now) | floor | if . > 0 then . else 0 end)
+    else
+      (($obj.reset_in_seconds // 0) | floor | if . > 0 then . else 0 end)
+    end;
   def lowest_frac($arr):
     ($arr | sort_by(.remaining_fraction)) as $m |
     if ($m | length) > 0 then
       {
         pct: (($m[0].remaining_fraction * 100) | round | if . < 0 then 0 elif . > 100 then 100 else . end),
-        rst: (($m[0].reset_in_seconds // 0) | floor)
+        rst: calc_rst($m[0])
       }
     else
       {pct: -1, rst: 0}
@@ -310,11 +320,23 @@ RST_OUT=""
 fmt_reset() {
   local s="$1"
   if [ "$s" -ge 86400 ]; then
-    RST_OUT="$(( (s + 43200) / 86400 ))d"
+    local d=$(( s / 86400 ))
+    local h=$(( (s % 86400) / 3600 ))
+    if [ "$h" -gt 0 ]; then
+      RST_OUT="${d}d${h}h"
+    else
+      RST_OUT="${d}d"
+    fi
   elif [ "$s" -ge 3600 ]; then
-    RST_OUT="$(( (s + 1800) / 3600 ))h"
+    local h=$(( s / 3600 ))
+    local m=$(( (s % 3600) / 60 ))
+    if [ "$m" -gt 0 ]; then
+      RST_OUT="${h}h${m}m"
+    else
+      RST_OUT="${h}h"
+    fi
   elif [ "$s" -ge 60 ]; then
-    RST_OUT="$(( (s + 30) / 60 ))m"
+    RST_OUT="$(( s / 60 ))m"
   else
     RST_OUT="${s}s"
   fi
@@ -437,7 +459,7 @@ DOT="${C_GRAY} · ${R}"
 VIM_TXT="" VIM_LEN=0
 if [ "$SHOW_VIM" = "1" ] && [ -n "$VIM_MODE" ]; then
   case "$VIM_MODE" in
-    NORMAL)        VIM_TXT="${B}${C_BLUE}NOR${R} ";    VIM_LEN=4 ;;
+    NORMAL)        VIM_TXT="${B}${C_BBLUE}NOR${R} ";   VIM_LEN=4 ;;
     INSERT)        VIM_TXT="${B}${C_GREEN}INS${R} ";   VIM_LEN=4 ;;
     VISUAL)        VIM_TXT="${B}${C_MAGENTA}VIS${R} "; VIM_LEN=4 ;;
     "VISUAL LINE") VIM_TXT="${B}${C_MAGENTA}V-L${R} "; VIM_LEN=4 ;;
@@ -471,10 +493,10 @@ fi
 GIT_TXT="" GIT_SEG_LEN=0
 if [ "$SHOW_GIT" = "1" ] && [ -n "$VCS_BRANCH" ]; then
   if [ "$VCS_DIRTY" = "true" ]; then
-    GIT_TXT="${C_GRAY}(${C_BLUE}${VCS_BRANCH}${C_YELLOW}*${C_GRAY})${R}"
+    GIT_TXT="${C_GRAY}(${C_BBLUE}${VCS_BRANCH}${C_YELLOW}*${C_GRAY})${R}"
     GIT_SEG_LEN=$(( ${#VCS_BRANCH} + 3 ))
   else
-    GIT_TXT="${C_GRAY}(${C_BLUE}${VCS_BRANCH}${C_GRAY})${R}"
+    GIT_TXT="${C_GRAY}(${C_BBLUE}${VCS_BRANCH}${C_GRAY})${R}"
     GIT_SEG_LEN=$(( ${#VCS_BRANCH} + 2 ))
   fi
 fi
@@ -659,7 +681,7 @@ append_badge() {
 if [ "$SHOW_BADGES" = "1" ]; then
   if [ -n "$CYCLE_MODE" ]; then
     case "$CYCLE_MODE" in
-      plan)         append_badge full  "${C_BLUE}plan${R}" 4;   append_badge short "${C_BLUE}plan${R}" 4 ;;
+      plan)         append_badge full  "${C_BBLUE}plan${R}" 4;  append_badge short "${C_BBLUE}plan${R}" 4 ;;
       auto)         append_badge full  "${C_YELLOW}auto${R}" 4; append_badge short "${C_YELLOW}auto${R}" 4 ;;
       accept-edits) append_badge full  "${C_GREEN}edits${R}" 5; append_badge short "${C_GREEN}edits${R}" 5 ;;
       *)            append_badge full  "${C_CYAN}${CYCLE_MODE}${R}" "${#CYCLE_MODE}"; append_badge short "${C_CYAN}${CYCLE_MODE}${R}" "${#CYCLE_MODE}" ;;

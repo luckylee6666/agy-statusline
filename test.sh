@@ -263,6 +263,39 @@ rm -f "${TMPDIR:-/tmp}/agy-sl-git-${USER:-u}-${CACHE_CLEAN_KEY}"
 # 14. Empty stdin test
 run_case "14. Empty stdin" 120 1 ''
 
+# 15. Precise two-unit countdown + live reset_time assertion
+LIVE_RST_TS="$(python3 -c 'import datetime; print((datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1, minutes=39, seconds=45)).strftime("%Y-%m-%dT%H:%M:%SZ"))')"
+run_case "15. Precise countdown (1h39m/6d21h)" 120 2 "{
+  \"cwd\": \"/workspace/agy-statusline\",
+  \"model\": {\"display_name\": \"Gemini 4 Neon (XHigh)\"},
+  \"context_window\": {\"used_percentage\": 21.0, \"context_window_size\": 1048576},
+  \"quota\": {
+    \"gemini-5h\": {\"remaining_fraction\": 0.77, \"reset_time\": \"${LIVE_RST_TS}\", \"reset_in_seconds\": 99999},
+    \"gemini-weekly\": {\"remaining_fraction\": 0.94, \"reset_in_seconds\": 594354},
+    \"3p-5h\": {\"remaining_fraction\": 1.0, \"reset_time\": \"1970-01-01T00:00:00Z\", \"reset_in_seconds\": 0},
+    \"3p-weekly\": {\"remaining_fraction\": 0.79, \"reset_in_seconds\": 357004}
+  },
+  \"terminal_width\": 120
+}"
+# Verify exact two-unit strings appear in Case 15 output
+CASE15_OUT="$(printf '%s' "{
+  \"cwd\": \"/workspace/agy-statusline\",
+  \"model\": {\"display_name\": \"Gemini 4 Neon (XHigh)\"},
+  \"quota\": {
+    \"gemini-5h\": {\"remaining_fraction\": 0.77, \"reset_time\": \"${LIVE_RST_TS}\", \"reset_in_seconds\": 99999},
+    \"gemini-weekly\": {\"remaining_fraction\": 0.94, \"reset_in_seconds\": 594354},
+    \"3p-weekly\": {\"remaining_fraction\": 0.79, \"reset_in_seconds\": 357004}
+  },
+  \"terminal_width\": 120
+}" | NO_COLOR=1 "$SL")"
+if printf '%s' "$CASE15_OUT" | grep -q '(1h39m)' && printf '%s' "$CASE15_OUT" | grep -q '(6d21h)' && printf '%s' "$CASE15_OUT" | grep -q '(4d3h)'; then
+  PASS=$((PASS + 1))
+  printf '\033[32mPASS\033[0m %-34s \033[90m[exact 1h39m / 6d21h / 4d3h]\033[0m\n' "15b. Countdown precision check"
+else
+  FAIL=$((FAIL + 1))
+  printf '\033[91mFAIL\033[0m %-34s \033[91m(unexpected countdown: %s)\033[0m\n' "15b. Countdown precision check" "$CASE15_OUT"
+fi
+
 echo "─── Latency Benchmark (10 warm runs) ───────────────────────────────────────"
 BENCH_PAYLOAD='{
   "cwd": "/workspace/agy-statusline",

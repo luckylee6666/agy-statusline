@@ -21,7 +21,7 @@ Pure `bash` + `jq` · Split **Gemini** & **Claude/GPT** `5h` / `7d` quotas · Li
 ## Features
 
 - **Fast & lightweight**: Single `jq` pass with zero extra runtimes; runs in **~20ms** on macOS and Linux (compatible with macOS default Bash 3.2+ and Linux Bash).
-- **Split model quotas (`5h` + `7d`)**: Separately tracks **Gemini** (`gemini-5h` / `gemini-weekly`) and **Claude/GPT** (`3p-5h` / `3p-weekly`) buckets, highlighting whichever family matches your active model and dimming the other (while still alerting in yellow at `<=35%` and red at `<=15%`). Includes reset countdowns like `(2h)` and `(4d)`.
+- **Split model quotas (`5h` + `7d`)**: Separately tracks **Gemini** (`gemini-5h` / `gemini-weekly`) and **Claude/GPT** (`3p-5h` / `3p-weekly`) buckets, highlighting whichever family matches your active model and dimming the other (while still alerting in yellow at `<=35%` and red at `<=15%`). Includes precise two-unit reset countdowns like `(1h39m)` and `(4d3h)`.
 - **Context bar & token volume**: Half-cell precision progress bar with live percentage and used/total token count (e.g., `ctx █░░░░░░░ 16% (168k/1M)` or `68% (137k/200k)`). Color-shifts at `>=60%` (yellow) and `>=85%` (red), and tints used tokens yellow when `>200k`.
 - **Quiet by default**: Idle state shows only a clean green dot `●`. Dynamic badges (`plan`, `auto`, `edits`, `@agent`, `sub:N`, `bg:N`, `+Nq`, `sandbox`, `art:N`, Vim `NOR`/`INS`/`VIS`/`V-L`) appear only when active.
 - **Smart Git & CJK support**: Accurate display-width math for CJK directory names and graceful truncation for long branches. If `agy` omits `vcs.branch` / `vcs.dirty`, falls back automatically to a 2s-cached `git --no-optional-locks` check.
@@ -32,7 +32,7 @@ Pure `bash` + `jq` · Split **Gemini** & **Claude/GPT** `5h` / `7d` quotas · Li
 
 ```text
 ● agy-statusline (main*) │ Gemini 4 Neon (XHigh) │ ctx █░░░░░░░ 16% (168k/1M) │ auto │ a1b2c3d4
-  Gemini 5h 82% (2h) · 7d 95% (7d) │ Claude/GPT 5h 100% · 7d 79% (4d)
+  Gemini 5h 82% (1h39m) · 7d 95% (6d21h) │ Claude/GPT 5h 100% · 7d 79% (4d3h)
 ```
 
 | Segment | Meaning |
@@ -44,8 +44,8 @@ Pure `bash` + `jq` · Split **Gemini** & **Claude/GPT** `5h` / `7d` quotas · Li
 | `ctx █░░░░░░░ 16% (168k/1M)` | Context window bar, used percentage, and used/max tokens (`<60%` green, `60–84%` yellow, `>=85%` red) |
 | `auto` · `plan` · `sub:2` · `bg:1` · `sandbox` | Non-default cycle mode, custom `@agent`, running subagents, background tasks, queued inputs, sandbox, artifacts |
 | `a1b2c3d4` | Short conversation ID prefix (pass directly to `/resume a1b2c3d4` or `agy -r a1b2c3d4`) |
-| `Gemini 5h 82% (2h) · 7d 95% (7d)` | Gemini models remaining 5-hour & weekly quota with reset countdown |
-| `Claude/GPT 5h 100% · 7d 79% (4d)` | Claude & GPT (3P) remaining 5-hour & weekly quota (`<=35%` yellow, `<=15%` red) |
+| `Gemini 5h 82% (1h39m) · 7d 95% (6d21h)` | Gemini models remaining 5-hour & weekly quota with live reset countdown |
+| `Claude/GPT 5h 100% · 7d 79% (4d3h)` | Claude & GPT (3P) remaining 5-hour & weekly quota (`<=35%` yellow, `<=15%` red) |
 | `credits 42` · `$0.42` | Positive AI credits balance and estimated session cost (shown only when reported) |
 
 ## Requirements
@@ -125,7 +125,7 @@ Override defaults either by editing the top of [statusline.sh](./statusline.sh) 
 | `AGY_SL_SHOW_MODEL` | `1` | Show model name |
 | `AGY_SL_SHOW_CTX` | `1` | Show context bar, percentage, and used/max tokens |
 | `AGY_SL_SHOW_QUOTA` | `1` | Show split Gemini & Claude/GPT `5h` / `7d` quotas |
-| `AGY_SL_SHOW_QUOTA_RESET` | `1` | Show reset countdowns like `(2h)` / `(4d)` when remaining `<100%` |
+| `AGY_SL_SHOW_QUOTA_RESET` | `1` | Show live reset countdowns like `(1h39m)` / `(4d3h)` when remaining `<100%` |
 | `AGY_SL_SHOW_COST` | `1` | Show estimated session cost when reported |
 | `AGY_SL_SHOW_BADGES` | `1` | Show dynamic status badges (`plan`, `auto`, `sub:N`, `bg:N`, `sandbox`, etc.) |
 | `AGY_SL_SHOW_SESSION` | `1` | Show 8-char short conversation ID |
@@ -137,7 +137,7 @@ Override defaults either by editing the top of [statusline.sh](./statusline.sh) 
 
 ## Testing & Benchmark
 
-Run the built-in preview suite (15 assertions across states, quota groups, CJK widths, narrow terminals, Git fallback, and latency):
+Run the built-in preview suite (17 assertions across states, quota groups, countdown precision, CJK widths, narrow terminals, Git fallback, and latency):
 
 ```bash
 ./test.sh

@@ -21,7 +21,7 @@
 ## 核心特性
 
 - **极速轻量**：仅依赖 `bash`（兼容 macOS 自带 Bash 3.2+ 与 Linux Bash）和 `jq`，单次 `jq` 解析，实测平均耗时 **`~20ms`**。
-- **模型分组配额（`5h` + `7d`）**：精准区分 **Gemini**（`gemini-5h` / `gemini-weekly`）与 **Claude/GPT**（`3p-5h` / `3p-weekly`）额度桶，自动高亮当前所用模型所属分组、柔和淡化另一组，并附带重置倒计时（如 `(2h)`、`(4d)`）；任意组余量降至 `<=35%` 变黄、`<=15%` 变红提醒。
+- **模型分组配额（`5h` + `7d`）**：精准区分 **Gemini**（`gemini-5h` / `gemini-weekly`）与 **Claude/GPT**（`3p-5h` / `3p-weekly`）额度桶，自动高亮当前所用模型所属分组、柔和淡化另一组，并附带精确到分钟/小时的实时重置倒计时（如 `(1h39m)`、`(4d3h)`）；任意组余量降至 `<=35%` 变黄、`<=15%` 变红提醒。
 - **上下文进度条与容量**：带 `ctx` 标签、半格精度进度条与已用/总容量（如 `ctx █░░░░░░░ 16% (168k/1M)`、`68% (137k/200k)`），`<60%` 绿、`60%-84%` 黄、`>=85%` 红，超 200k tokens 时已用量自动变黄提醒。
 - **默认静默低噪音**：空闲仅展示绿点 `●`；动态状态徽章（`plan` / `auto` / `edits`、`@agent`、运行中 `sub:N`、`bg:N`、`+Nq`、`sandbox`、`art:N`、Vim `NOR`/`INS`/`VIS`/`V-L`）仅在非默认或启用时出现。
 - **中文目录 & Git 轻量回退**：内置 CJK 字符显示列宽计算与超长目录/分支截断；若 `agy` JSON 未提供分支或 dirty 标记，自动回退到 2s 缓存 + `git --no-optional-locks` 读取。
@@ -32,7 +32,7 @@
 
 ```text
 ● agy-statusline (main*) │ Gemini 4 Neon (XHigh) │ ctx █░░░░░░░ 16% (168k/1M) │ auto │ a1b2c3d4
-  Gemini 5h 82% (2h) · 7d 95% (7d) │ Claude/GPT 5h 100% · 7d 79% (4d)
+  Gemini 5h 82% (1h39m) · 7d 95% (6d21h) │ Claude/GPT 5h 100% · 7d 79% (4d3h)
 ```
 
 | 字段 | 含义 |
@@ -44,8 +44,8 @@
 | `ctx █░░░░░░░ 16% (168k/1M)` | 上下文进度条、已用占比及已用/总容量（`<60%` 绿、`60–84%` 黄、`>=85%` 红） |
 | `auto` · `plan` · `sub:2` · `bg:1` · `sandbox` | 非默认执行模式、自定义 `@agent`、运行中子代理数、后台任务、排队消息、沙箱、制品数 |
 | `a1b2c3d4` | 8 位会话短 ID（可直接用于 `/resume a1b2c3d4` 或 `agy -r a1b2c3d4` 快速恢复） |
-| `Gemini 5h 82% (2h) · 7d 95% (7d)` | Gemini 模型 5 小时与周剩余额度及重置倒计时 |
-| `Claude/GPT 5h 100% · 7d 79% (4d)` | Claude / GPT（3P）模型 5 小时与周剩余额度（`<=35%` 黄、`<=15%` 红） |
+| `Gemini 5h 82% (1h39m) · 7d 95% (6d21h)` | Gemini 模型 5 小时与周剩余额度及实时重置倒计时 |
+| `Claude/GPT 5h 100% · 7d 79% (4d3h)` | Claude / GPT（3P）模型 5 小时与周剩余额度（`<=35%` 黄、`<=15%` 红） |
 | `credits 42` · `$0.42` | AI Credits 余额与会话估算费用（仅在有上报数据时显示） |
 
 ## 环境依赖
@@ -125,7 +125,7 @@ cd ~/.local/share/agy-statusline
 | `AGY_SL_SHOW_MODEL` | `1` | 显示模型名称 |
 | `AGY_SL_SHOW_CTX` | `1` | 显示上下文进度条、占比与已用/总容量 |
 | `AGY_SL_SHOW_QUOTA` | `1` | 显示分组配额（Gemini / Claude & GPT 的 5h 与 7d） |
-| `AGY_SL_SHOW_QUOTA_RESET` | `1` | 余量 `<100%` 时显示重置倒计时（如 `(2h)`、`(4d)`） |
+| `AGY_SL_SHOW_QUOTA_RESET` | `1` | 余量 `<100%` 时显示实时重置倒计时（如 `(1h39m)`、`(4d3h)`） |
 | `AGY_SL_SHOW_COST` | `1` | 显示会话估算费用 |
 | `AGY_SL_SHOW_BADGES` | `1` | 显示动态状态徽章（`plan`、`auto`、`sub:N`、`bg:N`、`sandbox` 等） |
 | `AGY_SL_SHOW_SESSION` | `1` | 显示 8 位短会话 ID |
@@ -137,7 +137,7 @@ cd ~/.local/share/agy-statusline
 
 ## 本地预览与测试
 
-内置 15 项覆盖各类状态、双组配额、中文目录、窄屏降级、Git 回退与耗时基准的测试脚本：
+内置 17 项覆盖各类状态、双组配额、倒计时精度、中文目录、窄屏降级、Git 回退与耗时基准的测试脚本：
 
 ```bash
 ./test.sh
