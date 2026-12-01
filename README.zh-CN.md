@@ -23,7 +23,7 @@
 - **极速轻量**：仅依赖 `bash`（兼容 macOS 自带 Bash 3.2+ 与 Linux Bash）和 `jq`，单次 `jq` 解析，实测平均耗时 **`~20ms`**。
 - **模型分组配额（`5h` + `7d`）**：精准区分 **Gemini**（`gemini-5h` / `gemini-weekly`）与 **Claude/GPT**（`3p-5h` / `3p-weekly`）额度桶，自动高亮当前所用模型所属分组、柔和淡化另一组，并附带精确到分钟/小时的实时重置倒计时（如 `(1h39m)`、`(4d3h)`）；任意组余量降至 `<=35%` 变黄、`<=15%` 变红提醒。
 - **上下文进度条与容量**：带 `ctx` 标签、半格精度进度条与已用/总容量（如 `ctx █░░░░░░░ 16% (168k/1M)`、`68% (137k/200k)`），`<60%` 绿、`60%-84%` 黄、`>=85%` 红，超 200k tokens 时已用量自动变黄提醒。
-- **吐字速度 & 缓存命中率**：实时展示最近一次回复的生成速率（`82 tok/s`，优先结合 `transcript.jsonl` 剔除工具耗时并带状态机回退）以及 Prompt 缓存命中率（`cache 99%`：`>=80%` 绿、`50%-79%` 黄、大上下文 `>=10k` 且 `<50%` 红警，快速发现缓存失效）。
+- **吐字速度 & 缓存命中率**：工作期间实时展示生成速率（`58 tok/s`，结合 `transcript.jsonl` 剔除工具耗时，空闲时默认自动隐藏，可通过 `AGY_SL_SPEED_IDLE` 设为 `hide`/`last`/`always`）；同时展示 Prompt 缓存命中率（`cache 99%`：`>=80%` 绿、`50%-79%` 黄、大上下文 `>=10k` 且 `<50%` 红警，快速发现缓存失效）。
 - **默认静默低噪音**：空闲仅展示绿点 `●`；动态状态徽章（`plan` / `auto` / `edits`、`@agent`、运行中 `sub:N`、`bg:N`、`+Nq`、`sandbox`、`art:N`、Vim `NOR`/`INS`/`VIS`/`V-L`）仅在非默认或启用时出现。
 - **中文目录 & Git 轻量回退**：内置 CJK 字符显示列宽计算与超长目录/分支截断；若 `agy` JSON 未提供分支或 dirty 标记，自动回退到 2s 缓存 + `git --no-optional-locks` 读取。
 - **窄屏自适应 & 主题友好**：窄终端下按优先级逐级精简、绝不丑陋折行；仅使用标准 16 色 ANSI，兼容深/浅色终端并遵循 `NO_COLOR` 规范。
@@ -33,7 +33,7 @@
 
 ```text
 ● agy-statusline (main*) │ Gemini 4 Neon (XHigh) │ ctx █░░░░░░░ 16% (168k/1M) │ auto │ a1b2c3d4
-  Gemini 5h 82% (1h39m) · 7d 95% (6d21h) │ Claude/GPT 5h 100% · 7d 79% (4d3h) │ 82 tok/s · cache 99%
+  Gemini 5h 82% (1h39m) · 7d 95% (6d21h) │ Claude/GPT 5h 100% · 7d 79% (4d3h) │ cache 99%
 ```
 
 | 字段 | 含义 |
@@ -47,7 +47,7 @@
 | `a1b2c3d4` | 8 位会话短 ID（可直接用于 `/resume a1b2c3d4` 或 `agy -r a1b2c3d4` 快速恢复） |
 | `Gemini 5h 82% (1h39m) · 7d 95% (6d21h)` | Gemini 模型 5 小时与周剩余额度及实时重置倒计时 |
 | `Claude/GPT 5h 100% · 7d 79% (4d3h)` | Claude / GPT（3P）模型 5 小时与周剩余额度（`<=35%` 黄、`<=15%` 红） |
-| `82 tok/s · cache 99%` | 最近一次回复吐字速度（`tok/s`）与 Prompt 缓存命中率（`>=80%` 绿、`50–79%` 黄、大上下文 `<50%` 红警） |
+| `58 tok/s · cache 99%` | 吐字速度（`tok/s`，默认工作期间显示、空闲自动隐藏）与 Prompt 缓存命中率（`>=80%` 绿、`50–79%` 黄、大上下文 `<50%` 红警） |
 | `credits 42` · `$0.42` | AI Credits 余额与会话估算费用（仅在有上报数据时显示） |
 
 ## 环境依赖
@@ -129,6 +129,7 @@ cd ~/.local/share/agy-statusline
 | `AGY_SL_SHOW_QUOTA` | `1` | 显示分组配额（Gemini / Claude & GPT 的 5h 与 7d） |
 | `AGY_SL_SHOW_QUOTA_RESET` | `1` | 余量 `<100%` 时显示实时重置倒计时（如 `(1h39m)`、`(4d3h)`） |
 | `AGY_SL_SHOW_SPEED` | `1` | 显示吐字生成速度（`tok/s`） |
+| `AGY_SL_SPEED_IDLE` | `hide` | 空闲时速率展示：`hide`（自动隐藏）、`last`（淡灰 `last XX tok/s`）或 `always` |
 | `AGY_SL_SHOW_CACHE` | `1` | 显示 Prompt 缓存命中率（`cache %`） |
 | `AGY_SL_SHOW_COST` | `1` | 显示会话估算费用 |
 | `AGY_SL_SHOW_BADGES` | `1` | 显示动态状态徽章（`plan`、`auto`、`sub:N`、`bg:N`、`sandbox` 等） |
@@ -141,7 +142,7 @@ cd ~/.local/share/agy-statusline
 
 ## 本地预览与测试
 
-内置 21 项覆盖各类状态、双组配额、吐字速率与缓存命中率、倒计时精度、中文目录、窄屏降级、Git 回退与耗时基准的测试脚本：
+内置 22 项覆盖各类状态、双组配额、吐字速率与缓存命中率、倒计时精度、中文目录、窄屏降级、Git 回退与耗时基准的测试脚本：
 
 ```bash
 ./test.sh

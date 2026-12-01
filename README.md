@@ -23,7 +23,7 @@ Pure `bash` + `jq` · Split **Gemini** & **Claude/GPT** `5h` / `7d` quotas · Li
 - **Fast & lightweight**: Single `jq` pass with zero extra runtimes; runs in **~20ms** on macOS and Linux (compatible with macOS default Bash 3.2+ and Linux Bash).
 - **Split model quotas (`5h` + `7d`)**: Separately tracks **Gemini** (`gemini-5h` / `gemini-weekly`) and **Claude/GPT** (`3p-5h` / `3p-weekly`) buckets, highlighting whichever family matches your active model and dimming the other (while still alerting in yellow at `<=35%` and red at `<=15%`). Includes precise two-unit reset countdowns like `(1h39m)` and `(4d3h)`.
 - **Context bar & token volume**: Half-cell precision progress bar with live percentage and used/total token count (e.g., `ctx █░░░░░░░ 16% (168k/1M)` or `68% (137k/200k)`). Color-shifts at `>=60%` (yellow) and `>=85%` (red), and tints used tokens yellow when `>200k`.
-- **Output speed & cache hit rate**: Displays generation throughput (`82 tok/s`, excluding tool wait time via `transcript.jsonl` with a lightweight state-machine fallback) and prompt cache hit ratio (`cache 99%`: `>=80%` green, `50–79%` yellow, `<50%` red on `>=10k` prompts to catch cache invalidations).
+- **Output speed & cache hit rate**: Shows generation throughput (`58 tok/s`) while active (`working`/`tool_use`) — hiding automatically when idle (`AGY_SL_SPEED_IDLE=hide|last|always`) — and prompt cache hit ratio (`cache 99%`: `>=80%` green, `50–79%` yellow, `<50%` red on `>=10k` prompts to catch cache invalidations).
 - **Quiet by default**: Idle state shows only a clean green dot `●`. Dynamic badges (`plan`, `auto`, `edits`, `@agent`, `sub:N`, `bg:N`, `+Nq`, `sandbox`, `art:N`, Vim `NOR`/`INS`/`VIS`/`V-L`) appear only when active.
 - **Smart Git & CJK support**: Accurate display-width math for CJK directory names and graceful truncation for long branches. If `agy` omits `vcs.branch` / `vcs.dirty`, falls back automatically to a 2s-cached `git --no-optional-locks` check.
 - **Width-adaptive & theme-friendly**: Degrades smoothly across narrow terminals without ugly line wrapping, uses standard 16-color ANSI (works in both dark and light themes), and honors `NO_COLOR`.
@@ -33,7 +33,7 @@ Pure `bash` + `jq` · Split **Gemini** & **Claude/GPT** `5h` / `7d` quotas · Li
 
 ```text
 ● agy-statusline (main*) │ Gemini 4 Neon (XHigh) │ ctx █░░░░░░░ 16% (168k/1M) │ auto │ a1b2c3d4
-  Gemini 5h 82% (1h39m) · 7d 95% (6d21h) │ Claude/GPT 5h 100% · 7d 79% (4d3h) │ 82 tok/s · cache 99%
+  Gemini 5h 82% (1h39m) · 7d 95% (6d21h) │ Claude/GPT 5h 100% · 7d 79% (4d3h) │ cache 99%
 ```
 
 | Segment | Meaning |
@@ -47,7 +47,7 @@ Pure `bash` + `jq` · Split **Gemini** & **Claude/GPT** `5h` / `7d` quotas · Li
 | `a1b2c3d4` | Short conversation ID prefix (pass directly to `/resume a1b2c3d4` or `agy -r a1b2c3d4`) |
 | `Gemini 5h 82% (1h39m) · 7d 95% (6d21h)` | Gemini models remaining 5-hour & weekly quota with live reset countdown |
 | `Claude/GPT 5h 100% · 7d 79% (4d3h)` | Claude & GPT (3P) remaining 5-hour & weekly quota (`<=35%` yellow, `<=15%` red) |
-| `82 tok/s · cache 99%` | Last response output speed (`tok/s`) & prompt cache hit rate (`>=80%` green, `50–79%` yellow, `<50%` red on `>=10k` input) |
+| `58 tok/s · cache 99%` | Output speed (`tok/s`, shown while active and hidden when idle by default) & prompt cache hit rate (`>=80%` green, `50–79%` yellow, `<50%` red on `>=10k` input) |
 | `credits 42` · `$0.42` | Positive AI credits balance and estimated session cost (shown only when reported) |
 
 ## Requirements
@@ -129,6 +129,7 @@ Override defaults either by editing the top of [statusline.sh](./statusline.sh) 
 | `AGY_SL_SHOW_QUOTA` | `1` | Show split Gemini & Claude/GPT `5h` / `7d` quotas |
 | `AGY_SL_SHOW_QUOTA_RESET` | `1` | Show live reset countdowns like `(1h39m)` / `(4d3h)` when remaining `<100%` |
 | `AGY_SL_SHOW_SPEED` | `1` | Show token generation speed (`tok/s`) |
+| `AGY_SL_SPEED_IDLE` | `hide` | Idle behavior for `tok/s`: `hide` (clean when idle), `last` (dim `last XX tok/s`), or `always` |
 | `AGY_SL_SHOW_CACHE` | `1` | Show prompt cache hit rate (`cache %`) |
 | `AGY_SL_SHOW_COST` | `1` | Show estimated session cost when reported |
 | `AGY_SL_SHOW_BADGES` | `1` | Show dynamic status badges (`plan`, `auto`, `sub:N`, `bg:N`, `sandbox`, etc.) |
@@ -141,7 +142,7 @@ Override defaults either by editing the top of [statusline.sh](./statusline.sh) 
 
 ## Testing & Benchmark
 
-Run the built-in preview suite (21 assertions across states, quota groups, speed & cache metrics, countdown precision, CJK widths, narrow terminals, Git fallback, and latency):
+Run the built-in preview suite (22 assertions across states, quota groups, speed & cache metrics, countdown precision, CJK widths, narrow terminals, Git fallback, and latency):
 
 ```bash
 ./test.sh

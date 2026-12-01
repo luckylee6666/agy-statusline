@@ -14,6 +14,7 @@ SHOW_CTX="${AGY_SL_SHOW_CTX:-1}"
 SHOW_QUOTA="${AGY_SL_SHOW_QUOTA:-1}"
 SHOW_QUOTA_RESET="${AGY_SL_SHOW_QUOTA_RESET:-1}"
 SHOW_SPEED="${AGY_SL_SHOW_SPEED:-1}"
+SPEED_IDLE="${AGY_SL_SPEED_IDLE:-hide}"       # hide (default) | last | always
 SHOW_CACHE="${AGY_SL_SHOW_CACHE:-1}"
 SHOW_COST="${AGY_SL_SHOW_COST:-1}"
 SHOW_BADGES="${AGY_SL_SHOW_BADGES:-1}"
@@ -768,10 +769,21 @@ fi
 
 SPD_FULL="" SPD_FULL_L=0 SPD_SHORT="" SPD_SHORT_L=0
 if [ "$SHOW_SPEED" = "1" ] && [ "$TPS" -gt 0 ]; then
-  SPD_FULL="${C_WHITE}${TPS}${C_GRAY} tok/s${R}"
-  SPD_FULL_L=$(( ${#TPS} + 6 ))
-  SPD_SHORT="${C_WHITE}${TPS}${C_GRAY}t/s${R}"
-  SPD_SHORT_L=$(( ${#TPS} + 3 ))
+  IS_ACTIVE_STATE=0
+  case "$STATE" in
+    working|thinking|tool_use|reviewing) IS_ACTIVE_STATE=1 ;;
+  esac
+  if [ "$IS_ACTIVE_STATE" = "1" ] || [ "$SPEED_IDLE" = "always" ]; then
+    SPD_FULL="${C_WHITE}${TPS}${C_GRAY} tok/s${R}"
+    SPD_FULL_L=$(( ${#TPS} + 6 ))
+    SPD_SHORT="${C_WHITE}${TPS}${C_GRAY}t/s${R}"
+    SPD_SHORT_L=$(( ${#TPS} + 3 ))
+  elif [ "$SPEED_IDLE" = "last" ]; then
+    SPD_FULL="${C_GRAY}last ${TPS} tok/s${R}"
+    SPD_FULL_L=$(( 5 + ${#TPS} + 6 ))
+    SPD_SHORT="${C_GRAY}${TPS}t/s${R}"
+    SPD_SHORT_L=$(( ${#TPS} + 3 ))
+  fi
 fi
 
 CACHE_FULL="" CACHE_FULL_L=0 CACHE_SHORT="" CACHE_SHORT_L=0

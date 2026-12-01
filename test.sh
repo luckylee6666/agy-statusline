@@ -328,7 +328,7 @@ CASE16_PAYLOAD="{
     \"gemini-5h\": {\"remaining_fraction\": 0.80, \"reset_in_seconds\": 5940},
     \"gemini-weekly\": {\"remaining_fraction\": 0.95, \"reset_in_seconds\": 594000}
   },
-  \"agent_state\": \"idle\",
+  \"agent_state\": \"working\",
   \"terminal_width\": 120
 }"
 run_case "16a. Speed (transcript) + cache 99%" 120 2 "$CASE16_PAYLOAD"
@@ -354,7 +354,7 @@ CASE17_PAYLOAD="{
     \"total_output_tokens\": 800,
     \"current_usage\": {\"input_tokens\": 45000, \"output_tokens\": 300, \"cache_creation_input_tokens\": 0, \"cache_read_input_tokens\": 5000}
   },
-  \"agent_state\": \"idle\",
+  \"agent_state\": \"tool_use\",
   \"terminal_width\": 120
 }"
 run_case "17a. Speed (state) + low cache 10%" 120 2 "$CASE17_PAYLOAD"
@@ -365,6 +365,18 @@ if printf '%s' "$CASE17_OUT" | grep -qE '(5[89]|6[012]) tok/s' && printf '%s' "$
 else
   FAIL=$((FAIL + 1))
   printf '\033[91mFAIL\033[0m %-34s \033[91m(unexpected: %s)\033[0m\n' "17b. Fallback speed & low cache" "$CASE17_OUT"
+fi
+
+# 17c. Idle hides tok/s by default, and AGY_SL_SPEED_IDLE=last shows dim "last XX tok/s"
+CASE17_IDLE_PAYLOAD="${CASE17_PAYLOAD/\"tool_use\"/\"idle\"}"
+CASE17_IDLE_OUT="$(printf '%s' "$CASE17_IDLE_PAYLOAD" | NO_COLOR=1 "$SL")"
+CASE17_LAST_OUT="$(printf '%s' "$CASE17_IDLE_PAYLOAD" | NO_COLOR=1 AGY_SL_SPEED_IDLE=last "$SL")"
+if ! printf '%s' "$CASE17_IDLE_OUT" | grep -q 'tok/s' && printf '%s' "$CASE17_IDLE_OUT" | grep -q 'cache 10%' && printf '%s' "$CASE17_LAST_OUT" | grep -qE 'last (5[89]|6[012]) tok/s'; then
+  PASS=$((PASS + 1))
+  printf '\033[32mPASS\033[0m %-34s \033[90m[idle hides tok/s; last mode works]\033[0m\n' "17c. Idle speed hide & last mode"
+else
+  FAIL=$((FAIL + 1))
+  printf '\033[91mFAIL\033[0m %-34s \033[91m(idle=%s | last=%s)\033[0m\n' "17c. Idle speed hide & last mode" "$CASE17_IDLE_OUT" "$CASE17_LAST_OUT"
 fi
 rm -f "$SPD_TEST_FILE" "$TMP_TRANS"
 
